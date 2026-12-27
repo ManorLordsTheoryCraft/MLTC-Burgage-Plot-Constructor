@@ -187,7 +187,7 @@ select{font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--line);
         <select id="preset">
           <option value="-1">N/A</option>
         </select></div>
-      <div class="dimrow seedrow" title="Depending on House A's global X coordinate, its decimal component is used as a pseudorandom seed used in the planter bed cutting algorithm which directly affects the plant capacity of the backyard. You can play with this value to see the full range of variation in plant capacity for any given plot shape and the full range is shown under the Model&gt;Plants&gt;N Range.  But note that there is no reasonable way for you to influence this in the actual game due to this involving position variations much smaller than a blade of grass on the global map. This app uses the median seed value which will produce N plants with the least probability of error compared to what you will see in game for this plot."><span class="hint">House.X Seed</span>
+      <div class="dimrow seedrow" title="Depending on House A's global X coordinate, its decimal component is used as a pseudorandom seed used in the planter bed cutting algorithm which directly affects the plant capacity of the backyard. You can play with this value to see the full range of variation in plant capacity for any given plot shape and the full range is shown under the Model&gt;Plants&gt;N Range.  But note that there is no reasonable way for you to influence this in the actual game due to this involving position variations much smaller than a blade of grass on the global map. The slider previews another seed while held; on release it snaps back to the committed baseline - the selected preset's Frac, or the median 0.5 when N/A - which produces N plants with the least probability of error compared to what you will see in game for this plot."><span class="hint">House.X Seed</span>
         <input type="range" id="hxseed" min="0" max="1" step="0.001" value="0.5">
         <span class="seedval" id="hxval">0.5</span>
         <span class="seedna" id="hxna" style="display:none">N/A for plots with no beds.</span></div>
@@ -1647,6 +1647,7 @@ var API = {
   var squareFlagGet = null, squareFlagSet = null;
   
   
+  
   var seedGet = null, seedSetHook = null, seedBedsUi = null;
 
   var state = {
@@ -2304,6 +2305,19 @@ var API = {
     var q = Math.round(v * 10) / 10;
     return (q % 1 === 0) ? String(q) : q.toFixed(1);
   }
+  function fmtFrac(v) {
+    var q = Math.round(Number(v) * 1e6) / 1e6;
+    if (!isFinite(q)) { q = 0.5; }
+    return String(q);
+  }
+  
+  
+  function cUrlString() {
+    var list = state.corners.slice(0, 4).map(function (p) {
+      return fmtCoord(p[0]) + "," + fmtCoord(p[1]);
+    }).join(",");
+    return list + "," + fmtFrac(state.frac);
+  }
 
   
   
@@ -2436,11 +2450,9 @@ var API = {
 
   
   
+  
   function syncUrl() {
-    var list = state.corners.slice(0, 4).map(function (p) {
-      return fmtCoord(p[0]) + "," + fmtCoord(p[1]);
-    }).join(",");
-    var want = "?c=" + list;
+    var want = "?c=" + cUrlString();
     if (location.search === want && !location.hash) { return; }
     try { history.replaceState(null, "", want); } catch (e) {   }
   }
@@ -3431,8 +3443,11 @@ var API = {
     
     
     
+    
+    
     var PRESET_URL = "https://manorlordstheorycraft.github.io/MLTC-Burgage-Plot-Constructor/plotPresets.ini";
     var PRESET_HEADER = ["presetname", "p0x", "p0y", "p1x", "p1y", "p2x", "p2y", "p3x", "p3y"];
+    var PRESET_HEADER_10 = PRESET_HEADER.concat(["frac"]);
     var PRESETS = [];
 
     function presetEsc(s) {
@@ -3492,14 +3507,21 @@ var API = {
       if (!rows.length) { return { presets: [], errors: ["the file is empty"] }; }
       var head = rows.shift();
       var got = head.f.map(function (s) { return s.trim().toLowerCase(); }).join(",");
-      if (got !== PRESET_HEADER.join(",")) {
+      var hasFrac = false;
+      if (got === PRESET_HEADER.join(",")) { hasFrac = false; }
+      else if (got === PRESET_HEADER_10.join(",")) { hasFrac = true; }
+      else {
         return { presets: [], errors: ["header must be " + PRESET_HEADER.join(",") +
-          " (found " + head.f.join(",") + ")"] };
+          " or " + PRESET_HEADER_10.join(",") + " (found " + head.f.join(",") + ")"] };
       }
       var presets = [], seen = {};
       for (i = 0; i < rows.length; i++) {
         var r = rows[i], f = r.f, tag = "row " + r.n + ": ";
-        if (f.length !== 9) { errors.push(tag + "expected 9 fields, found " + f.length); continue; }
+        if (hasFrac ? (f.length !== 9 && f.length !== 10) : f.length !== 9) {
+          errors.push(tag + (hasFrac ? "expected 9 or 10 fields, found " : "expected 9 fields, found ") +
+            f.length);
+          continue;
+        }
         var name = String(f[0]).trim();
         if (!name) { errors.push(tag + "empty preset name"); continue; }
         var nums = [], bad = null;
@@ -3509,6 +3531,18 @@ var API = {
           nums.push(v);
         }
         if (bad) { errors.push(tag + bad + " is not a number"); continue; }
+        var frac = 0.5;
+        if (hasFrac && f.length === 10) {
+          var fraw = String(f[9]).trim();
+          if (fraw !== "") {
+            var fv = Number(fraw);
+            if (!isFinite(fv) || fv < 0 || fv > 1) {
+              errors.push(tag + "FRAC must be a number in 0..1");
+              continue;
+            }
+            frac = fv;
+          }
+        }
         var c = [[nums[0], nums[1], 0], [nums[2], nums[3], 0], [nums[4], nums[5], 0], [nums[6], nums[7], 0]];
         if (!B.isSimpleQuad(c)) { errors.push(tag + name + " - self-intersecting outline"); continue; }
         if (B.winding(c) >= 0) {
@@ -3526,7 +3560,8 @@ var API = {
             errors.push(tag + name + " - name says +" + said + "% but the shape is +" + real + "%");
           }
         }
-        presets.push({ name: name, c: c });
+        var modFrac = Math.round(frac * 1e9) / 1e9;
+        presets.push({ name: name, c: c, frac: modFrac });
       }
       if (!presets.length && !errors.length) { errors.push("the file has no presets"); }
       return { presets: presets, errors: errors };
@@ -3542,7 +3577,7 @@ var API = {
       if (!have) {
         var dm = presetModifier(START);
         var pct = dm === null ? 290 : Math.round((dm - 1) * 100);
-        list.push({ name: "Square 4CP (+" + pct + "%)", c: START.map(function (q) { return q.slice(); }) });
+        list.push({ name: "Square 4CP (+" + pct + "%)", c: START.map(function (q) { return q.slice(); }), frac: 0.5 });
         out.push("no preset has the default 4CP square's corners - regenerated it as the last entry");
       }
       PRESETS = list;
@@ -3590,6 +3625,8 @@ var API = {
     
     
     
+    
+    var seedBaseFrac = 0.5, seedPreviewing = false;
     var seedR = document.getElementById("hxseed");
     var seedVal = document.getElementById("hxval");
     var seedNa = document.getElementById("hxna");
@@ -3642,11 +3679,13 @@ var API = {
     seedR.addEventListener("pointerdown", function () { zonesOn(); });
     seedR.addEventListener("input", function () {
       zonesOn();
+      seedPreviewing = true;
       seedApply(seedR.value);
       render();
     });
     function seedRelease() {
-      seedApply(0.5);
+      seedPreviewing = false;
+      seedApply(seedBaseFrac);
       render();
       zonesLater(1000);
     }
@@ -3655,7 +3694,10 @@ var API = {
     seedR.addEventListener("pointercancel", seedRelease);
     seedApply(0.5);
     seedGet = function () { return Number(seedR.value) || 0; };
-    seedSetHook = function (v) { seedApply(v); };
+    seedSetHook = function (v) {
+      seedPreviewing = false;
+      seedBaseFrac = seedApply(v);
+    };
 
     
     var MIN_FRONTAGE = 800, MIN_FRONTAGE_SQ = 2000, MIN_LENGTH = 2000;
@@ -3812,6 +3854,11 @@ var API = {
       render();
       histPush(keep);
     });
+    function presetFrac(p) {
+      if (!p || p.frac === undefined || p.frac === null || p.frac === "") { return 0.5; }
+      var f = Number(p.frac);
+      return isFinite(f) ? Math.max(0, Math.min(1, f)) : 0.5;
+    }
     preset.addEventListener("change", function () {
       var p = PRESETS[+preset.value];
       if (!p) { return; }                 
@@ -3819,6 +3866,7 @@ var API = {
       
       if (sq.checked) { sq.checked = false; rl.disabled = nl.disabled = false; }
       state.corners = p.c.map(function (q) { return q.slice(); });
+      seedSetHook(presetFrac(p));
       autoFit();
       if (!state.manual) { show(); }
       render();
@@ -3826,15 +3874,18 @@ var API = {
     });
     
     
+    
     syncPreset = function () {
-      var c = state.corners;
+      if (seedPreviewing) { return; }
+      var c = state.corners, sf = seedBaseFrac;
       for (var i = 0; i < PRESETS.length; i++) {
-        var p = PRESETS[i].c, ok = true;
+        var p = PRESETS[i], ok = true;
         for (var k = 0; k < 4 && ok; k++) {
-          if (Math.abs(c[k][0] - p[k][0]) > 1e-6 || Math.abs(c[k][1] - p[k][1]) > 1e-6) {
+          if (Math.abs(c[k][0] - p.c[k][0]) > 1e-6 || Math.abs(c[k][1] - p.c[k][1]) > 1e-6) {
             ok = false;
           }
         }
+        if (ok && Math.abs(sf - presetFrac(p)) > 1e-9) { ok = false; }
         if (ok) { preset.value = String(i); return; }
       }
       preset.value = "-1";
@@ -3843,7 +3894,7 @@ var API = {
     window.__presets = {
       parse: parsePresetCsv,
       apply: function (text, notes) { applyPresetList(parsePresetCsv(text), notes || []); },
-      list: function () { return PRESETS.map(function (p) { return { name: p.name, c: p.c }; }); },
+      list: function () { return PRESETS.map(function (p) { return { name: p.name, c: p.c, frac: p.frac }; }); },
       url: PRESET_URL
     };
     loadPresets();
@@ -4051,6 +4102,7 @@ var API = {
   function histSnap() {
     return {
       corners: state.corners.map(function (q) { return q.slice(); }),
+      frac: seedGet ? seedGet() : 0.5,
       snap: !!state.snap,
       lock0: !!state.lock0,
       lock1: !!state.lock1,
@@ -4068,7 +4120,9 @@ var API = {
         return false;
       }
     }
-    return true;
+    var af = a.frac === undefined ? 0.5 : a.frac;
+    var bf = b.frac === undefined ? 0.5 : b.frac;
+    return Math.abs(af - bf) <= 1e-9;
   }
   function histPush(keep) {
     if (!keep || histSameCorners(keep, histSnap())) { return; }
@@ -4084,6 +4138,7 @@ var API = {
     state.corners = s.corners.map(function (q) {
       return [q[0], q[1], q[2] === undefined ? 0 : q[2]];
     });
+    if (seedSetHook) { seedSetHook(s.frac === undefined ? 0.5 : s.frac); }
     
     
     
@@ -4199,15 +4254,13 @@ var API = {
   
   
   urlBtn.addEventListener("click", function () {
-    var list = state.corners.slice(0, 4).map(function (p) {
-      return fmtCoord(p[0]) + "," + fmtCoord(p[1]);
-    }).join(",");
     var base = location.href.split("#")[0].split("?")[0];
-    copyText(base + "?c=" + list, urlBtn, "Export: copy a link to this plot");
+    copyText(base + "?c=" + cUrlString(), urlBtn, "Export: copy a link to this plot");
   });
 
   window.addEventListener("resize", function () { M = metrics(); render(); });
 
+  
   
   
   
@@ -4228,7 +4281,7 @@ var API = {
       if (i > 0) { q[kv.slice(0, i).toLowerCase()] = decodeURIComponent(kv.slice(i + 1)); }
       else if (kv && kv.indexOf(",") >= 0) { q[""] = kv; }
     });
-    var c = null;
+    var c = null, frac = null;
     var a = pair(q.p0), b = pair(q.p1), d = pair(q.p2), e = pair(q.p3);
     if (a && b && d && e) {
       c = [a, b, d, e];
@@ -4236,12 +4289,16 @@ var API = {
       var f = nums(q.c || q.corners || q.p || q[""]);
       if (f.length >= 8) {
         c = [[f[0], f[1], 0], [f[2], f[3], 0], [f[4], f[5], 0], [f[6], f[7], 0]];
+        if (f.length >= 9) { frac = Math.max(0, Math.min(1, f[8])); }
       } else if (f.length >= 4) {
         
         c = [[f[0], f[1], 0], [f[2], f[1], 0], [f[2], f[3], 0], [f[0], f[3], 0]];
       }
     }
     if (c) { state.corners = c; }
+    if (frac !== null) {
+      if (seedSetHook) { seedSetHook(frac); } else { state.frac = frac; }
+    }
   })();
 
   fitView();

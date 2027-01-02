@@ -3445,9 +3445,18 @@ var API = {
     
     
     
+    
+    
     var PRESET_URL = "https://manorlordstheorycraft.github.io/MLTC-Burgage-Plot-Constructor/plotPresets.ini";
     var PRESET_HEADER = ["presetname", "p0x", "p0y", "p1x", "p1y", "p2x", "p2y", "p3x", "p3y"];
     var PRESET_HEADER_10 = PRESET_HEADER.concat(["frac"]);
+    var PRESET_OPTIONAL_COLS = {
+      frac: "frac",
+      refuelfirstday: "refuelFirstDay",
+      fueltripdays: "refuelDays",
+      watertripdays: "rewaterDays",
+      waterconsumptiondays: "waterDays"
+    };
     var PRESETS = [];
 
     function presetEsc(s) {
@@ -3506,20 +3515,29 @@ var API = {
       }
       if (!rows.length) { return { presets: [], errors: ["the file is empty"] }; }
       var head = rows.shift();
-      var got = head.f.map(function (s) { return s.trim().toLowerCase(); }).join(",");
-      var hasFrac = false;
-      if (got === PRESET_HEADER.join(",")) { hasFrac = false; }
-      else if (got === PRESET_HEADER_10.join(",")) { hasFrac = true; }
-      else {
-        return { presets: [], errors: ["header must be " + PRESET_HEADER.join(",") +
-          " or " + PRESET_HEADER_10.join(",") + " (found " + head.f.join(",") + ")"] };
+      var headCols = head.f.map(function (s) { return s.trim().toLowerCase(); });
+      function headerErr(msg) {
+        return { presets: [], errors: [msg || ("header must be " + PRESET_HEADER.join(",") +
+          " with optional trailing columns Frac, RefuelFirstDay, FuelTripDays, WaterTripDays, " +
+          "WaterConsumptionDays (found " + head.f.join(",") + ")")] };
+      }
+      if (headCols.length < 9) { return headerErr(); }
+      for (var hk = 0; hk < 9; hk++) {
+        if (headCols[hk] !== PRESET_HEADER[hk]) { return headerErr(); }
+      }
+      var fracCol = -1, seenOpt = {};
+      for (var hc = 9; hc < headCols.length; hc++) {
+        var colKey = PRESET_OPTIONAL_COLS[headCols[hc]];
+        if (!colKey) { return headerErr("unknown preset column \"" + head.f[hc] + "\" in header"); }
+        if (seenOpt[colKey]) { return headerErr("duplicate " + head.f[hc] + " column in header"); }
+        seenOpt[colKey] = 1;
+        if (colKey === "frac") { fracCol = hc; }
       }
       var presets = [], seen = {};
       for (i = 0; i < rows.length; i++) {
         var r = rows[i], f = r.f, tag = "row " + r.n + ": ";
-        if (hasFrac ? (f.length !== 9 && f.length !== 10) : f.length !== 9) {
-          errors.push(tag + (hasFrac ? "expected 9 or 10 fields, found " : "expected 9 fields, found ") +
-            f.length);
+        if (f.length < 9 || f.length > head.f.length) {
+          errors.push(tag + "expected 9.." + head.f.length + " fields, found " + f.length);
           continue;
         }
         var name = String(f[0]).trim();
@@ -3532,8 +3550,8 @@ var API = {
         }
         if (bad) { errors.push(tag + bad + " is not a number"); continue; }
         var frac = 0.5;
-        if (hasFrac && f.length === 10) {
-          var fraw = String(f[9]).trim();
+        if (fracCol >= 0 && fracCol < f.length) {
+          var fraw = String(f[fracCol]).trim();
           if (fraw !== "") {
             var fv = Number(fraw);
             if (!isFinite(fv) || fv < 0 || fv > 1) {
